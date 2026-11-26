@@ -36,6 +36,7 @@ TRANSLATION_LANGUAGES = frozenset(
         "tr",  # turkish
         "ar",  # arabic
         "hi",  # hindi
+        "fi",  # finnish (local opus-mt only; no cloud provider support yet)
     }
 )
 
@@ -94,7 +95,10 @@ class Translator(ABC):
     #: registry key: "opus-mt" / "cloud" / ...
     name: str = "base"
 
-    #: (source, target) pairs this backend can serve. Empty means "ask me".
+    #: (source, target) pairs this backend can serve. Consulted by the
+    #: default supports() below only when a concrete source is given;
+    #: autodetect (source=None) is decided by target membership in
+    #: TRANSLATION_LANGUAGES.
     pairs: frozenset[tuple[str, str]] = frozenset()
 
     @abstractmethod

@@ -123,9 +123,11 @@ class RapidocrBackend(OcrBackend):
             return OcrResult(boxes=())
         for item in raw:
             if isinstance(item, (list, tuple)) and len(item) >= 3:
-                pts, text, score = item[0], str(item[1]), float(item[2])
+                pts, text, score = item[0], str(item[1]).strip(), float(item[2])
             elif isinstance(item, dict):
-                pts, text, score = item["box"], str(item["text"]), float(item["score"])
+                pts, text, score = (
+                    item["box"], str(item["text"]).strip(), float(item["score"])
+                )
             else:  # pragma: no cover - defensive
                 continue
             if score < opts.min_confidence:

@@ -37,8 +37,11 @@ class GlyphFlipPipeline:
       - one primary translator (default: opus-mt, local)
       - zero or more fallbacks (default: none; the cloud translator slots
         in here in file #16)
-    The first backend whose `supports()` returns True wins. If none do,
-    we surface the primary's UnsupportedPairError to the caller.
+    Translators that claim the pair (via `supports()`) form the attempt
+    list: the primary first, fallbacks in order. On a runtime failure the
+    next attempt takes over; the last failure surfaces as a PipelineError.
+    If nothing claims the pair, an UnsupportedPairError is surfaced to the
+    caller instead.
     """
 
     def __init__(
@@ -59,12 +62,9 @@ class GlyphFlipPipeline:
         """Translators to try, in order, for this pair."""
         return (self._primary, *self._fallbacks)
 
-    def _pick_translator(self, source: str | None, target: str) -> Translator:
-        for translator in self._route(source, target):
-            if translator.supports(source, target):
-                return translator
-        names = ", ".join(t.name for t in self._route(source, target))
-        raise UnsupportedPairError(source or "auto", target, names)
+    def _capable(self, source: str | None, target: str) -> list[Translator]:
+        """Route entries whose `supports()` claims this pair."""
+        return [t for t in self._route(source, target) if t.supports(source, target)]
 
     # ------------------------------------------------------------------
     # stages
@@ -101,15 +101,30 @@ class GlyphFlipPipeline:
             target_language=target_language,
         )
 
-        translator = self._pick_translator(source_language, target_language)
-        try:
-            return translator.translate(request)
-        except UnsupportedPairError:
-            raise  # routing lied; let the caller see it plainly
-        except Exception as e:
-            raise PipelineError(
-                f"translation stage failed ({translator.name}): {e}"
-            ) from e
+        capable = self._capable(source_language, target_language)
+        if not capable:
+            names = ", ".join(
+                t.name for t in self._route(source_language, target_language)
+            )
+            raise UnsupportedPairError(source_language or "auto", target_language, names)
+
+        failures: list[str] = []
+        last_error: Exception | None = None
+        for translator in capable:
+            try:
+                return translator.translate(request)
+            except UnsupportedPairError:
+                raise  # routing lied; let the caller see it plainly
+            except Exception as e:
+                failures.append(f"{translator.name}: {e}")
+                last_error = e
+                logger.warning(
+                    "translator %s failed: %s", translator.name, e, exc_info=True
+                )
+        assert last_error is not None  # capable is non-empty
+        raise PipelineError(
+            "translation stage failed (" + "; ".join(failures) + ")"
+        ) from last_error
 
     # ------------------------------------------------------------------
     # end-to-end

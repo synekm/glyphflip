@@ -12,16 +12,16 @@ Scoring per candidate model:
 
 The `baseline` candidate is always run: RapidOCR defaults, no overrides.
 
-`candidates.yaml` format (fill with rec models you want to try — the exact
-constructor kwargs depend on your installed rapidocr major version):
+`candidates.yaml` format — each entry feeds rapidocr's v3-style `params`
+overrides (dotted engine keys; `kwargs:` is accepted as a legacy alias):
 
-    - name: ppoocrv4-en-mobile
-      kwargs:
-        rec_model_type: en_ppocr_v4_mobile_rec   # rapidocr>=2 syntax
+    - name: ppoocrv5-server
+      params:
+        Rec.ocr_version: PPOCRV5
+        Rec.model_type: SERVER
     - name: latin-custom
-      kwargs:
-        rec_model_path: /path/to/rec.onnx         # 1.x-style override
-        rec_keys_path: /path/to/rec_keys.txt
+      params:
+        Rec.rec_model_path: /path/to/rec.onnx
 
 Find candidate onnx rec models by searching Hugging Face for RapidOCR
 model uploads (same maintainer hosts converted PP-OCR models), or export
@@ -46,9 +46,9 @@ def _norm(s: str) -> str:
 
 def cer(truth: str, got: str) -> float:
     """Character error rate in [0, 1]; lower is better."""
-    sm = difflib.SequenceMatcher(None, truth, got)
     if not truth:
         return 0.0 if not got else 1.0
+    sm = difflib.SequenceMatcher(None, truth, got)
     return 1.0 - sm.ratio()  # approximation adequate for ranking
 
 
@@ -70,7 +70,8 @@ def load_candidates(path: Path | None) -> list[tuple[str, dict]]:
     cands: list[tuple[str, dict]] = [("baseline", {})]
     if path and path.exists():
         for entry in yaml.safe_load(path.read_text()) or []:
-            cands.append((entry["name"], entry.get("kwargs", {})))
+            # "params" is the current key; "kwargs" kept as a legacy alias
+            cands.append((entry["name"], entry.get("params") or entry.get("kwargs") or {}))
     return cands
 
 def run_candidate(image: Path, kwargs: dict):

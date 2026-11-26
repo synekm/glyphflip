@@ -60,6 +60,7 @@ _DEEPL_CODES: dict[str, str | None] = {
     "tr": "TR",
     "ar": "AR",
     "hi": None,  # DeepL has no hindi in v1; None = unsupported
+    "fi": None,  # not enabled in v1; served by the local opus-mt leg
 }
 
 
@@ -81,9 +82,14 @@ class CloudTranslator(Translator):
     # ------------------------------------------------------------------
 
     def supports(self, source: str | None, target: str) -> bool:
-        # target must be servable; source can be anything DeepL can
-        # autodetect, so None is fine here (unlike opus-mt v1)
-        return _DEEPL_CODES.get(target) is not None
+        # target must be servable; a known-but-unservable source (hindi)
+        # must not pass here either, or the pipeline commits to this leg
+        # only for translate() to refuse below. source=None (autodetect)
+        # stays True — unlike opus-mt v1, DeepL can detect.
+        return (
+            _DEEPL_CODES.get(target) is not None
+            and (source is None or _DEEPL_CODES.get(source) is not None)
+        )
 
     def warm_up(self, pair: tuple[str, str]) -> None:
         # usage ping doubles as auth check; cheap, no model to load
@@ -142,9 +148,15 @@ class CloudTranslator(Translator):
             "Content-Type": "application/json",
         }
 
-    def _post(self, path: str, json: dict[str, Any]) -> dict[str, Any]:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        json: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         try:
-            resp = httpx.post(
+            resp = httpx.request(
+                method,
                 f"{self._base_url}{path}",
                 headers=self._headers(),
                 json=json,
@@ -162,6 +174,10 @@ class CloudTranslator(Translator):
             )
         return cast("dict[str, Any]", resp.json())
 
+    def _post(self, path: str, json: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", path, json=json)
+
     def _usage(self) -> dict[str, Any]:
-        return self._post("/v2/usage", json={})
+        # GET, per the DeepL v2 API — POSTing to /v2/usage 400s
+        return self._request("GET", "/v2/usage")
 

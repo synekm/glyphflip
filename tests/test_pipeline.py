@@ -137,6 +137,40 @@ def test_translation_failure_is_wrapped_with_stage() -> None:
         pipe.process(b"x", "en", source_language="cs")
 
 
+def test_runtime_failure_falls_back_to_next_translator() -> None:
+    """Primary claims the pair but explodes: the fallback must take over.
+
+    Before the fix, `_pick_translator` committed to the primary and a
+    runtime error surfaced as PipelineError even with a healthy cloud
+    leg configured — `fallback_translators` only ever gated on
+    capability.
+    """
+    local = FakeTranslator(frozenset({("cs", "en")}), fail=True)
+    cloud = FakeTranslator(frozenset({("cs", "en")}), upper=True)
+    pipe = GlyphFlipPipeline(FakeOcr(BOXES), local, (cloud,))
+
+    result = pipe.process(b"fake-image", "en", source_language="cs")
+    assert len(local.calls) == 1
+    assert len(cloud.calls) == 1  # fallback served after primary blew up
+    assert result.translated_text == "FIRST\nSECOND\nTHIRD"
+
+
+def test_all_failing_translators_report_every_name() -> None:
+    local = FakeTranslator(frozenset({("cs", "en")}), fail=True)
+    cloud = FakeTranslator(frozenset({("cs", "en")}), fail=True)
+    local.name = "leg-local"
+    cloud.name = "leg-cloud"
+    pipe = GlyphFlipPipeline(FakeOcr(BOXES), local, (cloud,))
+
+    with pytest.raises(PipelineError, match="translation stage failed") as exc:
+        pipe.process(b"x", "en", source_language="cs")
+    assert len(local.calls) == 1
+    assert len(cloud.calls) == 1  # tried, then reported
+    # every failed leg is named, not just the last one
+    assert "leg-local" in str(exc.value)
+    assert "leg-cloud" in str(exc.value)
+
+
 def test_no_text_found_raises_pipeline_error() -> None:
     pipe = GlyphFlipPipeline(FakeOcr(()), FakeTranslator(frozenset({("cs", "en")})))
     with pytest.raises(PipelineError, match="no text"):

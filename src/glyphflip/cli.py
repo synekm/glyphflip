@@ -19,6 +19,8 @@ from rich.console import Console
 from rich.table import Table
 
 from glyphflip import __version__
+from glyphflip.ocr.base import OcrBackend
+from glyphflip.translate.base import Translator
 
 app = typer.Typer(
     name="gf",
@@ -30,6 +32,9 @@ console = Console()
 err_console = Console(stderr=True)
 
 logger = logging.getLogger(__name__)
+
+#: interpreter flags a spawn-style helper child passes before "-c"
+_HELPER_INTERP_FLAGS = frozenset({"-B", "-O", "-S", "-E", "-I", "-u", "-q", "-X"})
 
 
 class Engine(str, Enum):
@@ -78,12 +83,18 @@ def _frozen_helper_guard() -> None:
         i = sys.argv.index("-c")
     except ValueError:
         return
+    # only ever enter for a leading interpreter-flag cluster: `gf -B -c
+    # "<code>"`. A bare "-c" further along argv (a mistyped file argument)
+    # must still reach typer so the user gets a real error, not a silent
+    # exit 0.
+    if any(arg not in _HELPER_INTERP_FLAGS for arg in sys.argv[1:i]):
+        return
     code = sys.argv[i + 1] if len(sys.argv) > i + 1 else ""
     exec(compile(code, "<frozen-helper>", "exec"))
     sys.exit(0)
 
 
-def _build_ocr_engine(engine: Engine, *, no_upscale: bool = False) -> object:
+def _build_ocr_engine(engine: Engine, *, no_upscale: bool = False) -> OcrBackend:
     """Import lazily; keeps --help and typo-free startup fast."""
     if engine is Engine.RAPIDOCR:
         from glyphflip.ocr.rapidocr_backend import RapidocrBackend
@@ -92,14 +103,14 @@ def _build_ocr_engine(engine: Engine, *, no_upscale: bool = False) -> object:
     raise typer.BadParameter(f"unknown engine: {engine}")
 
 
-def _build_translators(api_key: str | None) -> tuple[object, ...]:
+def _build_translators(api_key: str | None) -> tuple[Translator, ...]:
     """Primary local translator, plus cloud fallback if configured.
 
     Both legs are optional: a missing one produces a warning, not a
     crash — this is what makes cloud/local/all editions work from the
     same code.
     """
-    translators: list[object] = []
+    translators: list[Translator] = []
 
     from glyphflip.translate import opus_mt as _opus_mt
 
@@ -170,11 +181,13 @@ def ocr(
     options = OcrOptions(min_confidence=min_confidence)
 
     try:
-        result = backend.recognize(img, options)  # type: ignore[attr-defined]
+        result = backend.recognize(img, options)
     except Exception as e:
         _fail(f"OCR failed: {e}")
 
-    ordered = sorted(result.boxes, key=lambda b: (round(b.bbox[1], 1), b.bbox[0]))
+    from glyphflip.pipeline import _reading_order
+
+    ordered = _reading_order(result.boxes)
     if show_boxes:
         table = Table(title="ocr result")
         table.add_column("#", justify="right", style="dim")
@@ -233,6 +246,9 @@ def translate(
     ocr_lang: str = typer.Option(
         "en", "--ocr-lang", help="Hint for OCR models (letter/script family)."
     ),
+    min_confidence: float = typer.Option(
+        0.4, "--min-confidence", help="Drop OCR boxes below this confidence."
+    ),
     no_upscale: bool = typer.Option(
         False, "--no-upscale", help="Disable small-image upscaling."
     ),
@@ -261,9 +277,9 @@ def translate(
         _fail("no translator available — see messages above", code=2)
 
     pipe = GlyphFlipPipeline(
-        ocr_backend=_build_ocr_engine(engine, no_upscale=no_upscale),  # type: ignore[arg-type]
-        primary_translator=translators[0],  # type: ignore[arg-type]
-        fallback_translators=translators[1:],  # type: ignore[arg-type]
+        ocr_backend=_build_ocr_engine(engine, no_upscale=no_upscale),
+        primary_translator=translators[0],
+        fallback_translators=translators[1:],
     )
 
     try:
@@ -271,7 +287,9 @@ def translate(
             img,
             target,
             source_language=source,
-            ocr_options=OcrOptions(language=ocr_lang),
+            ocr_options=OcrOptions(
+                language=ocr_lang, min_confidence=min_confidence
+            ),
         )
     except PipelineError as e:
         _fail(str(e))

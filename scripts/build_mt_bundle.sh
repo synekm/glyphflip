@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # this script's whole job is downloading; never inherit offline defaults
-unset HF_HUB_OFFLINE || true
+unset HF_HUB_OFFLINE
 
 if ! uv run python -c "import huggingface_hub" >/dev/null 2>&1; then
     echo "error: huggingface_hub missing — uv pip install -e '.[local]'" >&2

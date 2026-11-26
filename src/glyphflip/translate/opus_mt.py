@@ -47,7 +47,9 @@ _CHARS_PER_TOKEN = 4
 
 
 #: language pairs with known-good direct opus-mt models (bidirectional,
-#: all via English as either source or target)
+#: all via English as either source or target). Every tag must also live in
+#: TRANSLATION_LANGUAGES (translate/base.py) — validate_request rejects
+#: pairs whose tags it doesn't list, making such entries unreachable.
 _DIRECT_PAIRS: frozenset[tuple[str, str]] = frozenset(
     [
         ("en", "cs"), ("cs", "en"),

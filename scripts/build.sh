@@ -33,6 +33,10 @@ if [ ! -d "${BUILD_ENV}" ] || [ "${GLYPHFLIP_REBUILD_ENV:-0}" = "1" ]; then
     echo "==> creating build venv (${BUILD_ENV}) with CPU-only torch"
     rm -rf "${BUILD_ENV}"
     uv venv "${BUILD_ENV}"
+    # NOTE: uv.lock pins plain-PyPI torch (CUDA variant on linux). This
+    # venv must therefore never be re-synced against the lock — uv would
+    # swap the +cpu wheel back in and freeze gigabytes of nvidia libs.
+    # Every `uv run` below uses --no-sync to guarantee that.
     uv pip install --python "${BUILD_ENV}/bin/python" \
         --extra-index-url https://download.pytorch.org/whl/cpu \
         --index-strategy unsafe-best-match \
@@ -41,20 +45,21 @@ if [ ! -d "${BUILD_ENV}" ] || [ "${GLYPHFLIP_REBUILD_ENV:-0}" = "1" ]; then
         -e ".[build,local]"
 fi
 
-# all uv invocations below resolve into the build venv, not .venv
+# all uv invocations below resolve into the build venv, not .venv, and
+# --no-sync keeps the lock (CUDA torch) from clobbering the +cpu wheel
 export UV_PROJECT_ENVIRONMENT="$(pwd)/${BUILD_ENV}"
 
-if ! uv run python -c "import PyInstaller" >/dev/null 2>&1; then
+if ! uv run --no-sync python -c "import PyInstaller" >/dev/null 2>&1; then
     echo "error: pyinstaller missing in build venv" >&2
     exit 1
 fi
 
-VERSION=$(uv run python -c "from glyphflip import __version__; print(__version__)")
+VERSION=$(uv run --no-sync python -c "from glyphflip import __version__; print(__version__)")
 
 for EDITION in cloud local all; do
     echo "==> building edition: ${EDITION}"
     rm -rf "build/${EDITION}" "dist/gf-${EDITION}"
-    GF_EDITION=$EDITION uv run pyinstaller gf.spec --noconfirm \
+    GF_EDITION=$EDITION uv run --no-sync pyinstaller gf.spec --noconfirm \
         --distpath dist --workpath "build/${EDITION}"
 
     mv dist/gf "dist/gf-${EDITION}"

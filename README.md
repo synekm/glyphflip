@@ -26,7 +26,7 @@ Prebuilt linux bundles (pick an edition, unzip, run):
 | `glyphflip-<ver>-linux-x64-local.zip` | \~500 MB | Local opus-mt models (offline capable) |
 | `glyphflip-<ver>-linux-x64-all.zip` | \~500 MB | Local first, cloud fallback |
 
-All editions bundle the OCR engine (RapidOCR / PP-OCRv6, Apache 2.0) and work out of the box for OCR. Translation models in local/all editions are fetched from Hugging Face on first use (\~300 MB per language pair, cached), or installed ahead of time as **drop-in bundles** (below).
+All editions bundle the OCR engine (RapidOCR / PP-OCRv6, Apache 2.0) and work out of the box for OCR. Translation models in local/all editions are fetched from Hugging Face on first use (\~300 MB per language pair, cached — needs `HF_HUB_OFFLINE=0` until cached, see Environment), or installed ahead of time as **drop-in bundles** (below).
 
 From source (Python ≥ 3.10, Arch/example):
 
@@ -52,7 +52,7 @@ Environment:
 
 - `GF_CLOUD_KEY` — cloud translation API key (DeepL-compatible)
 - `GF_MODEL_DIR` — directory containing a `models/` store of drop-in opus-mt weights (default: auto-detects `models/` next to the binary)
-- `GF_HUB_OFFLINE=0` — force Hugging Face online lookups (offline by default; first-ever model download needs this)
+- `HF_HUB_OFFLINE` — Hugging Face access flag; defaults to `1` (offline) so runs never wait on hub lookups. First-ever fetch of a new translation model needs `HF_HUB_OFFLINE=0` (or a drop-in bundle, below)
 
 ## Drop-in translation models
 

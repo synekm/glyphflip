@@ -95,3 +95,33 @@ def test_torch_flag_reflects_reality():
         pytest.skip("torch not installed in this environment")
     assert opus_mt._TORCH_AVAILABLE is True
 
+
+# ---------------------------------------------------------------------------
+# pair reachability parity
+# ---------------------------------------------------------------------------
+
+
+def test_every_direct_pair_is_a_valid_language():
+    """A pair the local engine advertises must pass the CLI language gate.
+
+    `fi` used to sit in _DIRECT_PAIRS but not in TRANSLATION_LANGUAGES,
+    making those entries unreachable dead data.
+    """
+    from glyphflip.translate.base import TRANSLATION_LANGUAGES
+    from glyphflip.translate.opus_mt import _DIRECT_PAIRS
+
+    tags = {tag for pair in _DIRECT_PAIRS for tag in pair}
+    assert tags <= TRANSLATION_LANGUAGES, (
+        f"pairs not reachable via CLI: {tags - TRANSLATION_LANGUAGES}"
+    )
+
+
+def test_fi_pair_reachable_with_torch(with_torch):
+    from glyphflip.cli import _build_translators, _check_languages
+    from glyphflip.translate.opus_mt import OpusMtTranslator
+
+    _check_languages("fi", "en")  # must not raise typer.Exit
+    translator = _build_translators(api_key=None)[0]
+    assert isinstance(translator, OpusMtTranslator)
+    assert translator.supports("en", "fi")
+

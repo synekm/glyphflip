@@ -5,6 +5,7 @@ Verifies argument plumbing, error exits, and output formatting only.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -82,6 +83,27 @@ def test_translate_bad_target_language_exits_2(tmp_path, fake_pipe):
     assert "unsupported target" in res.output.lower()
 
 
+def test_translate_min_confidence_reaches_ocr_options(fake_pipe, tmp_path, monkeypatch):
+    """`gf translate --min-confidence` must actually reach the OCR options."""
+    from glyphflip.ocr.base import OcrOptions
+
+    img = _make_image(tmp_path)
+    captured = {}
+
+    def fake_options(**kwargs):
+        captured.update(kwargs)
+        return OcrOptions(**kwargs)
+
+    monkeypatch.setattr("glyphflip.ocr.base.OcrOptions", fake_options)
+    res = runner.invoke(
+        app,
+        ["translate", str(img), "--to", "en", "--from", "cs",
+         "--min-confidence", "0.8"],
+    )
+    assert res.exit_code == 0, res.output
+    assert captured.get("min_confidence") == 0.8
+
+
 def test_version_flag():
     res = runner.invoke(app, ["--version"])
     assert res.exit_code == 0
@@ -97,4 +119,40 @@ def test_help_requires_no_models():
     assert res.exit_code == 0
     loaded = set(sys.modules) - before
     assert not {"torch", "onnxruntime"} & loaded
+
+
+# ---------------------------------------------------------------------------
+# frozen helper guard (spawn-style child relaunches; main() calls this
+# only when sys.frozen, but the function itself is argv-pure — testable)
+# ---------------------------------------------------------------------------
+
+
+def test_frozen_guard_execs_helper_cluster(monkeypatch, tmp_path):
+    """`gf -B -c "<code>"` = helper child relaunch: exec the code, exit 0."""
+    from glyphflip.cli import _frozen_helper_guard
+
+    sentinel = tmp_path / "helper-ran"
+    monkeypatch.setattr(
+        sys, "argv", ["gf", "-B", "-c", f"open({str(sentinel)!r}, 'w')"]
+    )
+    with pytest.raises(SystemExit) as exc:
+        _frozen_helper_guard()
+    assert exc.value.code == 0
+    assert sentinel.exists(), "helper code must be exec'd"
+
+
+def test_frozen_guard_ignores_bare_dash_c(monkeypatch):
+    """A stray `-c` after a subcommand is a typo, not a relaunch: the
+    guard must return so typer can produce a real usage error."""
+    from glyphflip.cli import _frozen_helper_guard
+
+    monkeypatch.setattr(sys, "argv", ["gf", "translate", "-c", "photo.png"])
+    assert _frozen_helper_guard() is None  # no SystemExit, no exec
+
+
+def test_frozen_guard_ignores_unrelated_argv(monkeypatch):
+    from glyphflip.cli import _frozen_helper_guard
+
+    monkeypatch.setattr(sys, "argv", ["gf", "--version"])
+    assert _frozen_helper_guard() is None
 

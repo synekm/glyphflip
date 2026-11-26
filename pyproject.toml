@@ -23,8 +23,8 @@ classifiers = [
 ]
 
 # --- core: everything the CLI needs for its happy path ----------------------
-# rapidocr-onnxruntime = PP-OCR detection/recognition models served via
-# onnxruntime (no paddlepaddle runtime dependency) -> bundles cleanly.
+# rapidocr = PP-OCR detection/recognition models served via onnxruntime
+# (no paddlepaddle runtime dependency) -> bundles cleanly.
 dependencies = [
     "pillow>=10",
     "numpy>=1.26",

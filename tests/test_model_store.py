@@ -38,8 +38,8 @@ def test_env_var_root_wins(monkeypatch, tmp_path):
     _make_fake_model(store_a, "cs-en")
     _make_fake_model(store_b, "cs-en")
 
-    # GF_MODEL_DIR points at store_a; find_spec's package-parent heuristic
-    # could theoretically find store_b — env var must take priority.
+    # GF_MODEL_DIR points at store_a; the dev-mode pyproject-ancestor
+    # heuristic could theoretically find store_b — env var must take priority.
     monkeypatch.setenv("GF_MODEL_DIR", str(store_a))
     got = resolve_model_path("cs", "en")
     assert got is not None
@@ -63,7 +63,7 @@ def test_missing_pair_returns_none(monkeypatch, tmp_path):
 
 def test_repo_root_heuristic_dev_mode(tmp_path):
     """In non-frozen mode, a pyproject.toml-bearing ancestor is a root."""
-    # findspec-based heuristic is exercised implicitly everywhere in dev;
+    # the ancestor-walk heuristic is exercised implicitly everywhere in dev;
     # here we assert a root containing pyproject.toml is actually scanned.
     roots = _candidate_roots()
     assert any((r / "pyproject.toml").is_file() for r in roots), (

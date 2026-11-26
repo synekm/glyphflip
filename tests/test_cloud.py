@@ -45,6 +45,10 @@ def test_supports_target_matrix(translator: CloudTranslator) -> None:
     assert translator.supports(None, "de")  # autodetect works on cloud
     assert not translator.supports("cs", "hi")  # no hindi on DeepL
     assert not translator.supports("cs", "xx")
+    # a source DeepL can't serve must not pass supports() either — the
+    # pipeline commits to a leg on supports() alone
+    assert not translator.supports("hi", "de")
+    assert not translator.supports("xx", "de")
 
 
 def test_requires_key() -> None:
@@ -55,8 +59,8 @@ def test_requires_key() -> None:
 def test_translate_sends_batch_and_parses(monkeypatch, translator) -> None:
     captured = {}
 
-    def fake_post(url, headers=None, json=None, timeout=None):
-        captured.update(url=url, headers=headers, json=json)
+    def fake_request(method, url, headers=None, json=None, timeout=None):
+        captured.update(method=method, url=url, headers=headers, json=json)
         return _ok_response({
             "translations": [
                 {"text": "Entwürfe", "detected_source_language": "CS"},
@@ -64,7 +68,7 @@ def test_translate_sends_batch_and_parses(monkeypatch, translator) -> None:
             ]
         })
 
-    monkeypatch.setattr(cloud_mod.httpx, "post", fake_post)
+    monkeypatch.setattr(cloud_mod.httpx, "request", fake_request)
 
     req = validate_request(TranslationRequest(("Rozepsané", "Koš"), "cs", "de"))
     result = translator.translate(req)
@@ -73,7 +77,8 @@ def test_translate_sends_batch_and_parses(monkeypatch, translator) -> None:
     assert result.source_language == "cs"
     assert result.target_language == "de"
 
-    # request shape: array text, uppercase codes, auth header
+    # request shape: POST, array text, uppercase codes, auth header
+    assert captured["method"] == "POST"
     assert captured["json"]["text"] == ["Rozepsané", "Koš"]
     assert captured["json"]["target_lang"] == "DE"
     assert captured["json"]["source_lang"] == "CS"
@@ -82,7 +87,7 @@ def test_translate_sends_batch_and_parses(monkeypatch, translator) -> None:
 
 
 def test_autodetect_reports_detected_language(monkeypatch, translator) -> None:
-    def fake_post(url, headers=None, json=None, timeout=None):
+    def fake_request(method, url, headers=None, json=None, timeout=None):
         assert "source_lang" not in json  # must not pin source
         return _ok_response({
             "translations": [
@@ -90,7 +95,7 @@ def test_autodetect_reports_detected_language(monkeypatch, translator) -> None:
             ]
         })
 
-    monkeypatch.setattr(cloud_mod.httpx, "post", fake_post)
+    monkeypatch.setattr(cloud_mod.httpx, "request", fake_request)
 
     req = validate_request(TranslationRequest(("Rozepsané",), None, "en"))
     result = translator.translate(req)
@@ -106,7 +111,7 @@ def test_unsupported_source_raises(monkeypatch, translator) -> None:
 
 def test_misaligned_provider_response_raises(monkeypatch, translator) -> None:
     monkeypatch.setattr(
-        cloud_mod.httpx, "post",
+        cloud_mod.httpx, "request",
         lambda *a, **k: _ok_response({"translations": [{"text": "one"}]}),
     )
     req = validate_request(TranslationRequest(("a", "b"), "cs", "de"))
@@ -120,7 +125,7 @@ def test_http_error_maps_to_translator_error(monkeypatch, translator) -> None:
     def boom(*a, **k):
         raise _httpx.ConnectError("no route")
 
-    monkeypatch.setattr(cloud_mod.httpx, "post", boom)
+    monkeypatch.setattr(cloud_mod.httpx, "request", boom)
     req = validate_request(TranslationRequest(("ahoj",), "cs", "de"))
     with pytest.raises(TranslatorError, match="unreachable"):
         translator.translate(req)
@@ -132,10 +137,24 @@ def test_http_error_maps_to_translator_error(monkeypatch, translator) -> None:
 )
 def test_status_codes_mapped(monkeypatch, translator, code, match) -> None:
     monkeypatch.setattr(
-        cloud_mod.httpx, "post",
+        cloud_mod.httpx, "request",
         lambda *a, **k: _FakeResponse(code, text="boom"),
     )
     req = validate_request(TranslationRequest(("ahoj",), "cs", "de"))
     with pytest.raises(TranslatorError, match=match):
         translator.translate(req)
+
+
+def test_warm_up_pings_usage_via_get(monkeypatch, translator) -> None:
+    """DeepL's /v2/usage is GET — POSTing there 400s (old bug)."""
+    captured = {}
+
+    def fake_request(method, url, headers=None, json=None, timeout=None):
+        captured.update(method=method, url=url)
+        return _ok_response({"character_count": 0, "character_limit": 0})
+
+    monkeypatch.setattr(cloud_mod.httpx, "request", fake_request)
+    translator.warm_up(("cs", "de"))
+    assert captured["method"] == "GET"
+    assert captured["url"].endswith("/v2/usage")
 

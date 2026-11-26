@@ -63,7 +63,9 @@ a = Analysis(
     excludes=excludes,
 )
 
-pyz = PYZ(a.pure, a.zipped_data)
+# PyInstaller 6: Analysis.zipped_data is a vestigial always-empty
+# attribute kept for spec compatibility; PYZ needs only a.pure.
+pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,

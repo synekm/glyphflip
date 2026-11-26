@@ -84,7 +84,23 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
+[tool.ruff.lint.per-file-ignores]
+# Typer's idiom is Argument()/Option() calls as parameter defaults.
+"src/glyphflip/cli.py" = ["B008"]
+
 [tool.mypy]
 python_version = "3.10"
 strict = true
+
+[[tool.mypy.overrides]]
+# legacy 1.x OCR shim: installed only on old setups, ships no py.typed marker.
+module = ["rapidocr_onnxruntime"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# transformers ships only partial annotations; MarianMT's entry points
+# (eval/generate/batch_decode) are untyped. Treat the module as Any at the
+# call site instead of contorting our wrapper to satisfy them.
+module = ["transformers", "transformers.*"]
+follow_imports = "skip"
 

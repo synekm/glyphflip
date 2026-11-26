@@ -16,6 +16,7 @@ default.
 from __future__ import annotations
 
 import logging
+from typing import Any, cast
 
 import httpx
 
@@ -38,8 +39,9 @@ _DEEPL_HOSTS = {
 _TIMEOUT_S = 30.0
 
 #: our tags -> DeepL language codes (uppercase ISO 639-1; regional
-#: variants like en-US exist but plain codes are accepted as aliases)
-_DEEPL_CODES: dict[str, str] = {
+#: variants like en-US exist but plain codes are accepted as aliases).
+#: None marks a tag we know but DeepL cannot serve (e.g. hindi).
+_DEEPL_CODES: dict[str, str | None] = {
     "en": "EN",
     "cs": "CS",
     "de": "DE",
@@ -96,10 +98,10 @@ class CloudTranslator(Translator):
         target_code = _DEEPL_CODES.get(req.target_language)
         if target_code is None:
             raise UnsupportedPairError(
-                req.source_language, req.target_language, self.name
+                req.source_language or "?", req.target_language, self.name
             )
 
-        payload: dict = {
+        payload: dict[str, Any] = {
             "text": list(req.segments),  # DeepL accepts arrays: one result each
             "target_lang": target_code,
         }
@@ -140,7 +142,7 @@ class CloudTranslator(Translator):
             "Content-Type": "application/json",
         }
 
-    def _post(self, path: str, json: dict) -> dict:
+    def _post(self, path: str, json: dict[str, Any]) -> dict[str, Any]:
         try:
             resp = httpx.post(
                 f"{self._base_url}{path}",
@@ -158,8 +160,8 @@ class CloudTranslator(Translator):
             raise TranslatorError(
                 f"cloud provider error {resp.status_code}: {resp.text[:200]}"
             )
-        return resp.json()
+        return cast("dict[str, Any]", resp.json())
 
-    def _usage(self) -> dict:
+    def _usage(self) -> dict[str, Any]:
         return self._post("/v2/usage", json={})
 

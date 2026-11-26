@@ -33,7 +33,6 @@ from __future__ import annotations
 import argparse
 import difflib
 import re
-import sys
 import unicodedata
 from pathlib import Path
 
@@ -128,29 +127,26 @@ def main() -> None:
     args = ap.parse_args()
 
     truth = _norm(args.truth.read_text(encoding="utf-8"))
-    print(f"{'candidate':<24} {'CER':>6} {'diacritics':>12} {'mean_conf':>9}")
-    print("-" * 56)
 
-    from rich.table import Table
     from rich.console import Console
+    from rich.table import Table
 
-    table = Table(show_header=False, box=None)
+    table = Table(box=None)
     table.add_column("candidate", width=24)
     table.add_column("CER", justify="right")
     table.add_column("diacritics", justify="right")
-    table.add_column("mean conf", justify="right")
     rows = []
 
     for name, kwargs in load_candidates(args.candidates):
         try:
             got = _norm(run_candidate(args.image, kwargs))
         except Exception as e:
-            rows.append((name, f"FAIL: {str(e)[:40]}...", "-", "-"))
+            rows.append((name, f"FAIL: {str(e)[:40]}...", "-"))
             continue
         c = cer(truth, got)
         m, t = diacritic_retention(truth, got)
         pct = f"{m}/{t}" if t else "n/a"
-        rows.append((name, f"{c:.3f}", pct, "-"))
+        rows.append((name, f"{c:.3f}", pct))
 
     for r in rows:
         table.add_row(*r)

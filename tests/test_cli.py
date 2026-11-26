@@ -52,7 +52,6 @@ def fake_pipe(monkeypatch):
 
 
 def _make_image(tmp_path: Path) -> Path:
-    import io
 
     from PIL import Image
 

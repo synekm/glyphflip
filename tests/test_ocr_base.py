@@ -1,7 +1,13 @@
-from glyphflip.ocr.base import (
-    OcrOptions, OcrResult, TextBox, clamp_options, UnsupportedLanguageError,
-)
 import pytest
+
+from glyphflip.ocr.base import (
+    OcrOptions,
+    OcrResult,
+    TextBox,
+    UnsupportedLanguageError,
+    clamp_options,
+)
+
 
 def test_reading_order():
     boxes = (

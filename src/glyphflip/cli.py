@@ -57,7 +57,7 @@ def _configure_logging(verbose: bool) -> None:
 
 
 @app.callback()
-def main(
+def cli_callback(
     version: bool = typer.Option(
         False, "--version", callback=_version_callback,
         help="Print version and exit.", is_eager=True,
@@ -283,10 +283,13 @@ def translate(
         table.add_column("#", justify="right", style="dim")
         table.add_column("source", overflow="fold")
         table.add_column("translation", overflow="fold")
-        ocr_text = result.source_text.splitlines()
+        # ordered_boxes and translations are aligned 1:1 (see GlyphFlipResult),
+        # so zip pairs each source line with its own translation.
         trans = result.translation.translations
-        for i, seg in enumerate(ocr_text):
-            table.add_row(str(i + 1), seg, trans[i] if i < len(trans) else "")
+        for i, (box, rendered) in enumerate(
+            zip(result.ordered_boxes, trans, strict=False)
+        ):
+            table.add_row(str(i + 1), box.text, rendered)
         console.print(table)
 
     console.print(result.translated_text)

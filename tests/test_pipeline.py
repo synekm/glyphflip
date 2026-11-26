@@ -27,7 +27,6 @@ from glyphflip.translate.base import (
     UnsupportedPairError,
 )
 
-
 # ---------------------------------------------------------------------------
 # fakes
 # ---------------------------------------------------------------------------
@@ -152,4 +151,32 @@ def test_extract_text_wraps_ocr_errors() -> None:
     pipe = GlyphFlipPipeline(ExplodingOcr(()), FakeTranslator(frozenset()))
     with pytest.raises(PipelineError, match="OCR stage failed"):
         pipe.extract_text(b"x")
+
+
+def test_blank_boxes_dropped_and_translation_stays_aligned() -> None:
+    """Regression: a whitespace-only OCR box must not shift the source <->
+    translation alignment the CLI renders.
+
+    Before the fix, `ordered_boxes` (and the CLI's source column) kept blank
+    boxes while the translator dropped them, so `translations[i]` described
+    the wrong box. Both sides must exclude blanks and stay one-for-one.
+    """
+    boxes = (
+        TextBox("second", (100.0, 200.0, 200.0, 220.0)),
+        TextBox("   ", (10.0, 120.0, 200.0, 140.0)),  # whitespace-only
+        TextBox("first", (10.0, 10.0, 90.0, 30.0)),
+        TextBox("", (10.0, 50.0, 90.0, 70.0)),        # empty
+    )
+    translator = FakeTranslator(frozenset({("cs", "en")}), upper=True)
+    result = GlyphFlipPipeline(FakeOcr(boxes), translator).process(
+        b"fake-image", "en", source_language="cs"
+    )
+
+    # blanks excluded from both sides; reading order preserved
+    assert [b.text for b in result.ordered_boxes] == ["first", "second"]
+    assert result.translation.translations == ("FIRST", "SECOND")
+    assert len(result.ordered_boxes) == len(result.translation.translations)
+    # the two views the CLI renders line up line-for-line
+    assert result.source_text == "first\nsecond"
+    assert result.translated_text == "FIRST\nSECOND"
 

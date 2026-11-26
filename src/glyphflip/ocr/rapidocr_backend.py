@@ -11,7 +11,9 @@ Handles two generations of output shapes:
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from glyphflip.imaging.loader import load_image
 from glyphflip.imaging.preprocess import maybe_upscale
@@ -31,7 +33,7 @@ try:  # rapidocr >= 2.x
     from rapidocr import RapidOCR as _RapidOCR
 except ImportError:  # pragma: no cover - legacy 1.x package
     try:
-        from rapidocr_onnxruntime import RapidOCR as _RapidOCR
+        from rapidocr_onnxruntime import RapidOCR as _RapidOCR  # type: ignore[no-redef]
     except ImportError as e:
         raise ImportError(
             "rapidocr is not installed; it is a core dependency of glyphflip. "
@@ -41,10 +43,10 @@ except ImportError:  # pragma: no cover - legacy 1.x package
 __all__ = ["RapidocrBackend", "ImageLoadError", "UnsupportedLanguageError"]
 
 
-def _polygon_to_bbox(points: object) -> tuple[float, float, float, float]:
+def _polygon_to_bbox(points: Sequence[Sequence[float]]) -> tuple[float, float, float, float]:
     """Convert a 4-point polygon [[x,y],...] to an AABB (xmin, ymin, xmax, ymax)."""
-    xs = [float(p[0]) for p in points]  # type: ignore[index]
-    ys = [float(p[1]) for p in points]  # type: ignore[index]
+    xs = [float(p[0]) for p in points]
+    ys = [float(p[1]) for p in points]
     return min(xs), min(ys), max(xs), max(ys)
 
 
@@ -92,16 +94,18 @@ class RapidocrBackend(OcrBackend):
             arr = maybe_upscale(arr, self._upscale_min_side)
         engine = self._get_engine()
 
-        raw = engine(arr)
-        # 1.x returned (result, elapsed); 3.x returns a single object
-        if isinstance(raw, tuple) and len(raw) == 2:
-            raw = raw[0]
+        out = engine(arr)
+        # The return shape differs across rapidocr majors (an output object
+        # in 3.x, a (result, elapsed) tuple in 1.x) and its typed union does
+        # not expose the shared attributes. The raw result is a genuinely
+        # dynamic boundary, so treat it as Any and narrow by introspection.
+        raw: Any = out[0] if isinstance(out, tuple) and len(out) == 2 else out
 
         boxes: list[TextBox] = []
 
         # --- rapidocr >= 3.x: attribute-style output object ---------------
         if hasattr(raw, "txts") and raw.txts is not None and len(raw.txts):
-            for pts, text, score in zip(raw.boxes, raw.txts, raw.scores):
+            for pts, text, score in zip(raw.boxes, raw.txts, raw.scores, strict=False):
                 score = float(score)
                 if score < opts.min_confidence:
                     continue

@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from glyphflip.translate.model_store import (
     _candidate_roots,
     install_from_dir,

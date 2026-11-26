@@ -39,15 +39,6 @@ class TextBox:
     #: engine confidence in [0.0, 1.0]; None if the backend cannot estimate
     confidence: float | None = None
 
-    def below(self, other: TextBox, tolerance: float = 5.0) -> bool:
-        """True if this box sits vertically below `other` (same column-ish).
-
-        Used by line-reconstruction: OCR engines emit boxes per detected
-        region, and reading order is not guaranteed. Tolerance absorbs
-        ascender/descender jitter between adjacent lines.
-        """
-        return self.bbox[1] > other.bbox[3] - tolerance
-
 
 @dataclass(frozen=True)
 class OcrResult:

@@ -91,11 +91,7 @@ class GlyphFlipPipeline:
         Boxes are translated in reading order (same sort as raw_text) so
         index i of the result corresponds to the i-th laid-out line.
         """
-        segments = tuple(
-            b.text
-            for b in _reading_order(ocr_result.boxes)
-            if b.text.strip()
-        )
+        segments = tuple(box.text for box in _segments(ocr_result.boxes))
         if not segments:
             raise PipelineError("OCR found no text to translate")
 
@@ -126,7 +122,7 @@ class GlyphFlipPipeline:
         *,
         source_language: str | None = None,
         ocr_options: OcrOptions | None = None,
-    ) -> "GlyphFlipResult":
+    ) -> GlyphFlipResult:
         """Full run: OCR then translate. The `gf translate` codepath."""
         ocr_result = self.extract_text(image, ocr_options)
         translation = self.translate_text(
@@ -135,7 +131,7 @@ class GlyphFlipPipeline:
         return GlyphFlipResult(
             ocr=ocr_result,
             translation=translation,
-            ordered_boxes=_reading_order(ocr_result.boxes),
+            ordered_boxes=_segments(ocr_result.boxes),
         )
 
 
@@ -148,9 +144,9 @@ class GlyphFlipResult:
     ) -> None:
         self.ocr = ocr
         self.translation = translation
-        # boxes in reading order, same ordering used to build segments,
-        # so translation.translations[i] describes ordered_boxes[i] --
-        # minus any blank boxes filtered out during segmentation.
+        # Blank-filtered boxes in reading order — the exact set whose texts
+        # were sent as translation segments — so translation.translations[i]
+        # describes ordered_boxes[i] one-for-one.
         self.ordered_boxes = ordered_boxes
 
     @property
@@ -160,10 +156,29 @@ class GlyphFlipResult:
 
     @property
     def source_text(self) -> str:
-        return self.ocr.raw_text
+        """Source text for the translated lines — reading order, blanks
+        dropped — line-for-line aligned with `translated_text`.
+
+        Derived from `ordered_boxes` (not `OcrResult.raw_text`) so the two
+        views describe the same lines: blank boxes the translator never saw
+        are excluded here too, keeping `zip(source_text.splitlines(), ...)`
+        safe against the layout misalignment it caused before.
+        """
+        return "\n".join(box.text for box in self.ordered_boxes)
 
 
 def _reading_order(boxes: tuple[TextBox, ...]) -> tuple[TextBox, ...]:
     """Top-to-bottom, left-to-right — same as OcrResult.raw_text."""
     return tuple(sorted(boxes, key=lambda b: (round(b.bbox[1], 1), b.bbox[0])))
+
+
+def _segments(boxes: tuple[TextBox, ...]) -> tuple[TextBox, ...]:
+    """Reading-order boxes that actually carry text.
+
+    These are the boxes whose texts become translation segments, so this is
+    the source of truth that keeps translated output aligned with the source
+    layout. Blank boxes are excluded here — nowhere else — for exactly that
+    reason.
+    """
+    return tuple(b for b in _reading_order(boxes) if b.text.strip())
 

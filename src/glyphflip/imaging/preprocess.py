@@ -30,7 +30,7 @@ def maybe_upscale(arr: np.ndarray, min_side: int = _MIN_SIDE_PX) -> np.ndarray:
     factor = min(min_side / small_side, _MAX_FACTOR)
     img = Image.fromarray(arr)
     resized = img.resize(
-        (round(w * factor), round(h * factor)), Image.LANCZOS
+        (round(w * factor), round(h * factor)), Image.Resampling.LANCZOS
     )
     return np.asarray(resized, dtype=np.uint8)
 

@@ -34,8 +34,8 @@ logger = logging.getLogger(__name__)
 try:
     from transformers import MarianMTModel, MarianTokenizer
 except ImportError:  # cloud edition: leg is inert, not broken
-    MarianMTModel = None  # type: ignore[assignment,misc]
-    MarianTokenizer = None  # type: ignore[assignment,misc]
+    MarianMTModel = None
+    MarianTokenizer = None
     _TORCH_AVAILABLE = False
 else:
     _TORCH_AVAILABLE = True
@@ -120,7 +120,7 @@ class OpusMtTranslator(Translator):
     def translate(self, request: TranslationRequest) -> TranslationResult:
         req = validate_request(request)
         if req.source_language is None:
-            raise UnsupportedPairError(None, req.target_language, self.name)
+            raise UnsupportedPairError("?", req.target_language, self.name)
 
         tokenizer, model = self._load(req.source_language, req.target_language)
 

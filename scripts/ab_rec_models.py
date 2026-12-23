@@ -107,6 +107,19 @@ def run_candidate(image: Path, kwargs: dict):
         raw = raw[0]
 
     scored = []  # (y_min, text) so we sort by position, not alphabet
+
+    # --- rapidocr 3.x: RapidOCROutput with .boxes / .txts / .scores -------
+    # (txts is None when nothing was found; a bare `if raw:` would be
+    # falsy for that object via __len__, but it is not iterable either)
+    if hasattr(raw, "txts"):
+        txts = raw.txts if raw.txts is not None else ()
+        polys = raw.boxes if raw.boxes is not None else ()
+        for pts, text in zip(polys, txts, strict=False):
+            y = min(float(p[1]) for p in pts) if len(pts) else 0.0
+            scored.append((y, str(text)))
+        return "\n".join(t for _, t in sorted(scored))
+
+    # --- legacy 1.x: list of [points, text, score] / dict / None ---------
     if raw:
         for item in raw:
             if isinstance(item, (list, tuple)) and len(item) >= 3:

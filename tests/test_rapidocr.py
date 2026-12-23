@@ -73,7 +73,7 @@ def test_min_confidence_filters_boxes(
     strict = backend.recognize(simple_english_png, OcrOptions(min_confidence=1.0))
     assert len(strict.boxes) <= len(loose.boxes)
     for box in strict.boxes:
-        assert box.confidence >= 1.0
+        assert box.confidence is not None and box.confidence >= 1.0
 
 
 def test_unsupported_language_raises(backend: RapidocrBackend, simple_english_png: bytes) -> None:

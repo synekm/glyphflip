@@ -10,6 +10,7 @@ flipped.
 from __future__ import annotations
 
 import pytest
+from _pytest.monkeypatch import MonkeyPatch
 
 # ---------------------------------------------------------------------------
 # _build_translators contract
@@ -17,7 +18,7 @@ import pytest
 
 
 @pytest.fixture()
-def no_torch(monkeypatch):
+def no_torch(monkeypatch: MonkeyPatch) -> None:
     """Simulate the cloud edition: torch/transformers absent."""
     from glyphflip.translate import opus_mt
 
@@ -25,14 +26,14 @@ def no_torch(monkeypatch):
 
 
 @pytest.fixture()
-def with_torch(monkeypatch):
+def with_torch(monkeypatch: MonkeyPatch) -> None:
     """Simulate the local/all edition."""
     from glyphflip.translate import opus_mt
 
     monkeypatch.setattr(opus_mt, "_TORCH_AVAILABLE", True)
 
 
-def test_cloud_edition_no_local_leg(no_torch):
+def test_cloud_edition_no_local_leg(no_torch: None) -> None:
     from glyphflip.cli import _build_translators
 
     translators = _build_translators(api_key=None)
@@ -41,7 +42,7 @@ def test_cloud_edition_no_local_leg(no_torch):
     assert translators == ()
 
 
-def test_cloud_edition_with_key(no_torch):
+def test_cloud_edition_with_key(no_torch: None) -> None:
     from glyphflip.cli import _build_translators
     from glyphflip.translate.cloud import CloudTranslator
 
@@ -50,7 +51,7 @@ def test_cloud_edition_with_key(no_torch):
     assert isinstance(translators[0], CloudTranslator)
 
 
-def test_local_edition_has_opus_first(with_torch):
+def test_local_edition_has_opus_first(with_torch: None) -> None:
     from glyphflip.cli import _build_translators
     from glyphflip.translate.opus_mt import OpusMtTranslator
 
@@ -59,7 +60,7 @@ def test_local_edition_has_opus_first(with_torch):
     assert isinstance(translators[0], OpusMtTranslator)
 
 
-def test_all_edition_order(with_torch):
+def test_all_edition_order(with_torch: None) -> None:
     """With both legs, local is primary and cloud is fallback — in order."""
     from glyphflip.cli import _build_translators
     from glyphflip.translate.cloud import CloudTranslator
@@ -74,7 +75,9 @@ def test_all_edition_order(with_torch):
 # ---------------------------------------------------------------------------
 
 
-def test_cloud_edition_warns_about_missing_local_leg(no_torch, capsys):
+def test_cloud_edition_warns_about_missing_local_leg(
+    no_torch: None, capsys: pytest.CaptureFixture[str]
+) -> None:
     from glyphflip.cli import _build_translators
 
     _build_translators(api_key=None)
@@ -83,7 +86,7 @@ def test_cloud_edition_warns_about_missing_local_leg(no_torch, capsys):
     assert "no translator available" in err
 
 
-def test_torch_flag_reflects_reality():
+def test_torch_flag_reflects_reality() -> None:
     """Sanity: in this dev env torch IS installed — the inverse contract
     to no_torch, guarding against the flag flipping meaning entirely."""
     from glyphflip.translate import opus_mt
@@ -101,7 +104,7 @@ def test_torch_flag_reflects_reality():
 # ---------------------------------------------------------------------------
 
 
-def test_every_direct_pair_is_a_valid_language():
+def test_every_direct_pair_is_a_valid_language() -> None:
     """A pair the local engine advertises must pass the CLI language gate.
 
     `fi` used to sit in _DIRECT_PAIRS but not in TRANSLATION_LANGUAGES,
@@ -116,7 +119,7 @@ def test_every_direct_pair_is_a_valid_language():
     )
 
 
-def test_fi_pair_reachable_with_torch(with_torch):
+def test_fi_pair_reachable_with_torch(with_torch: None) -> None:
     from glyphflip.cli import _build_translators, _check_languages
     from glyphflip.translate.opus_mt import OpusMtTranslator
 

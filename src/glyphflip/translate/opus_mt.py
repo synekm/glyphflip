@@ -115,6 +115,7 @@ class OpusMtTranslator(Translator):
             logger.info("loading %s (first use)...", local or repo)
             tokenizer = MarianTokenizer.from_pretrained(local or repo)
             model = MarianMTModel.from_pretrained(local or repo)
+            model.to(self._device)
             model.eval()
             self._models[repo] = (tokenizer, model)
         return self._models[repo]
@@ -134,7 +135,7 @@ class OpusMtTranslator(Translator):
                 padding=True,
                 truncation=True,
                 max_length=_MAX_BATCH_TOKENS,
-            )
+            ).to(model.device)
             generated = model.generate(**encoded)
             decoded = tokenizer.batch_decode(generated, skip_special_tokens=True)
             translations.extend(decoded)

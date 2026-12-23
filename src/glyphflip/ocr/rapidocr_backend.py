@@ -15,6 +15,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from glyphflip.imaging.loader import load_image
 from glyphflip.imaging.preprocess import maybe_upscale
 from glyphflip.ocr.base import (
@@ -31,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 try:  # rapidocr >= 2.x
     from rapidocr import RapidOCR as _RapidOCR
+
+    _RAPIDOCR_V3 = True
 except ImportError:  # pragma: no cover - legacy 1.x package
     try:
         from rapidocr_onnxruntime import RapidOCR as _RapidOCR  # type: ignore[no-redef]
@@ -39,6 +43,7 @@ except ImportError:  # pragma: no cover - legacy 1.x package
             "rapidocr is not installed; it is a core dependency of glyphflip. "
             "Run: uv pip install -e '.'"
         ) from e
+    _RAPIDOCR_V3 = False
 
 __all__ = ["RapidocrBackend", "ImageLoadError", "UnsupportedLanguageError"]
 
@@ -71,7 +76,14 @@ class RapidocrBackend(OcrBackend):
     def _get_engine(self) -> _RapidOCR:
         if self._engine is None:
             logger.info("loading rapidocr engine (first use)...")
-            self._engine = _RapidOCR()
+            if _RAPIDOCR_V3:
+                # rapidocr's own text_score gate defaults to 0.5 and runs
+                # before we see the scores — it would silently override any
+                # --min-confidence below 0.5. Disable the internal filter;
+                # glyphflip does the filtering itself below.
+                self._engine = _RapidOCR(params={"Global.text_score": 0.0})
+            else:  # pragma: no cover - legacy 1.x package
+                self._engine = _RapidOCR()
             # rapidocr forces its "RapidOCR" logger to INFO with its own
             # colorlog handler at import/init time — AFTER our CLI config
             # ran (engine import is deliberately lazy). Re-applying the
@@ -92,9 +104,14 @@ class RapidocrBackend(OcrBackend):
         arr = load_image(image)  # np.ndarray, RGB
         if self._upscale_min_side is not None:
             arr = maybe_upscale(arr, self._upscale_min_side)
+        # rapidocr expects BGR for ndarray input: its LoadImage.convert_img
+        # only swaps RGB->BGR for path/bytes/PIL inputs and passes arrays
+        # through untouched. Our loader hands out RGB (PIL convention), so
+        # swap here or the engine sees red and blue exchanged.
+        bgr = np.ascontiguousarray(arr[..., ::-1])
         engine = self._get_engine()
 
-        out = engine(arr)
+        out = engine(bgr)
         # The return shape differs across rapidocr majors (an output object
         # in 3.x, a (result, elapsed) tuple in 1.x) and its typed union does
         # not expose the shared attributes. The raw result is a genuinely
@@ -104,8 +121,13 @@ class RapidocrBackend(OcrBackend):
         boxes: list[TextBox] = []
 
         # --- rapidocr >= 3.x: attribute-style output object ---------------
-        if hasattr(raw, "txts") and raw.txts is not None and len(raw.txts):
-            for pts, text, score in zip(raw.boxes, raw.txts, raw.scores, strict=False):
+        # `raw` is still a RapidOCROutput when nothing was found — its txts
+        # is None, so check the attribute's presence, not its truthiness.
+        if hasattr(raw, "txts"):
+            txts = raw.txts if raw.txts is not None else ()
+            scores = raw.scores if raw.scores is not None else ()
+            polys = raw.boxes if raw.boxes is not None else ()
+            for pts, text, score in zip(polys, txts, scores, strict=False):
                 score = float(score)
                 if score < opts.min_confidence:
                     continue
@@ -135,4 +157,3 @@ class RapidocrBackend(OcrBackend):
             boxes.append(TextBox(text=text, bbox=_polygon_to_bbox(pts), confidence=score))
 
         return OcrResult(boxes=tuple(boxes))
-

@@ -7,6 +7,7 @@ against deterministic stubs.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -179,7 +180,7 @@ def test_no_text_found_raises_pipeline_error() -> None:
 
 def test_extract_text_wraps_ocr_errors() -> None:
     class ExplodingOcr(FakeOcr):
-        def recognize(self, image, options):
+        def recognize(self, image: Any, options: OcrOptions) -> OcrResult:
             raise ValueError("bad image")
 
     pipe = GlyphFlipPipeline(ExplodingOcr(()), FakeTranslator(frozenset()))
@@ -214,3 +215,38 @@ def test_blank_boxes_dropped_and_translation_stays_aligned() -> None:
     assert result.source_text == "first\nsecond"
     assert result.translated_text == "FIRST\nSECOND"
 
+
+
+def test_unsupported_pair_from_translator_falls_through_to_next_leg() -> None:
+    """A leg that claims support then refuses should not abort the chain:
+    the next capable translator gets its turn."""
+
+    class RefusingTranslator(FakeTranslator):
+        def translate(self, request: TranslationRequest) -> TranslationResult:
+            raise UnsupportedPairError(
+                request.source_language or "?",
+                request.target_language,
+                self.name,
+            )
+
+    local = RefusingTranslator(frozenset({("cs", "en")}))
+    local.name = "refusing-local"
+    cloud = FakeTranslator(frozenset({("cs", "en")}), upper=True)
+    pipe = GlyphFlipPipeline(FakeOcr(BOXES), local, (cloud,))
+
+    result = pipe.process(b"x", "en", source_language="cs")
+    assert len(cloud.calls) == 1
+    assert result.translated_text == "FIRST\nSECOND\nTHIRD"
+
+
+def test_all_legs_refusing_surfaces_unsupported_pair() -> None:
+    class RefusingTranslator(FakeTranslator):
+        def translate(self, request: TranslationRequest) -> TranslationResult:
+            raise UnsupportedPairError("cs", "en", self.name)
+
+    local = RefusingTranslator(frozenset({("cs", "en")}))
+    cloud = RefusingTranslator(frozenset({("cs", "en")}))
+    pipe = GlyphFlipPipeline(FakeOcr(BOXES), local, (cloud,))
+
+    with pytest.raises(UnsupportedPairError):
+        pipe.process(b"x", "en", source_language="cs")

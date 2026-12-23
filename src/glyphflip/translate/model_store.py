@@ -68,21 +68,33 @@ def resolve_model_path(source: str, target: str) -> str | None:
 
 
 def list_installed_pairs() -> list[dict[str, str]]:
-    """Inventory of drop-in models found, for `gf models` and debugging."""
+    """Inventory of drop-in models found, for `gf models` and debugging.
+
+    Only directories a real lookup would accept are listed: `config.json`
+    must be present, exactly as `resolve_model_path` requires. A
+    half-unzipped pair otherwise shows as installed here and is then
+    silently skipped at translate time.
+    """
     found: list[dict[str, str]] = []
     seen: set[Path] = set()
     for root in _candidate_roots():
         models = root / "models"
-        if not models.is_dir() or models in seen:
+        if not models.is_dir():
             continue
-        seen.add(models)
+        resolved = models.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
         for d in sorted(models.iterdir()):
-            if d.is_dir() and d.name.startswith(_PAIR_DIR_PREFIX):
-                pair = d.name[len(_PAIR_DIR_PREFIX):]
-                if "-" in pair:
-                    src, tgt = pair.split("-", 1)
-                    found.append({"pair": pair, "source": src, "target": tgt,
-                                  "path": str(d)})
+            if not d.is_dir() or not d.name.startswith(_PAIR_DIR_PREFIX):
+                continue
+            if not (d / "config.json").is_file():
+                continue
+            pair = d.name[len(_PAIR_DIR_PREFIX):]
+            if "-" in pair:
+                src, tgt = pair.split("-", 1)
+                found.append({"pair": pair, "source": src, "target": tgt,
+                              "path": str(d)})
     return found
 
 

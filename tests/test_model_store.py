@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from _pytest.monkeypatch import MonkeyPatch
+
 from glyphflip.translate.model_store import (
     _candidate_roots,
     install_from_dir,
@@ -33,7 +35,7 @@ def _make_fake_model(root: Path, pair: str, *, complete: bool = True) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def test_env_var_root_wins(monkeypatch, tmp_path):
+def test_env_var_root_wins(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
     store_a, store_b = tmp_path / "a", tmp_path / "b"
     _make_fake_model(store_a, "cs-en")
     _make_fake_model(store_b, "cs-en")
@@ -46,7 +48,9 @@ def test_env_var_root_wins(monkeypatch, tmp_path):
     assert got.startswith(str(store_a.resolve()))
 
 
-def test_env_var_root_found_without_config_json_skipped(monkeypatch, tmp_path):
+def test_env_var_root_found_without_config_json_skipped(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
     store = tmp_path / "store"
     d = store / "models" / "opus-mt-cs-en"
     d.mkdir(parents=True)
@@ -56,12 +60,12 @@ def test_env_var_root_found_without_config_json_skipped(monkeypatch, tmp_path):
     assert resolve_model_path("cs", "en") is None
 
 
-def test_missing_pair_returns_none(monkeypatch, tmp_path):
+def test_missing_pair_returns_none(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("GF_MODEL_DIR", str(tmp_path))
     assert resolve_model_path("cs", "en") is None
 
 
-def test_repo_root_heuristic_dev_mode(tmp_path):
+def test_repo_root_heuristic_dev_mode(tmp_path: Path) -> None:
     """In non-frozen mode, a pyproject.toml-bearing ancestor is a root."""
     # the ancestor-walk heuristic is exercised implicitly everywhere in dev;
     # here we assert a root containing pyproject.toml is actually scanned.
@@ -71,7 +75,7 @@ def test_repo_root_heuristic_dev_mode(tmp_path):
     )
 
 
-def test_frozen_mode_uses_executable_dir(monkeypatch, tmp_path):
+def test_frozen_mode_uses_executable_dir(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
     fake_exe_dir = tmp_path / "bin"
     fake_exe_dir.mkdir()
     (fake_exe_dir / "gf").write_text("#!/bin/sh\n")
@@ -93,7 +97,7 @@ def test_frozen_mode_uses_executable_dir(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_list_installed_pairs(monkeypatch, tmp_path):
+def test_list_installed_pairs(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
     store = tmp_path / "store"
     _make_fake_model(store, "cs-en")
     _make_fake_model(store, "en-de")
@@ -107,7 +111,7 @@ def test_list_installed_pairs(monkeypatch, tmp_path):
     assert found == {"cs-en", "en-de"}
 
 
-def test_list_deduplicates_overlapping_roots(monkeypatch, tmp_path):
+def test_list_deduplicates_overlapping_roots(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
     """Same model visible via two roots -> reported once."""
     store = tmp_path / "store"
     _make_fake_model(store, "cs-en")
@@ -128,7 +132,7 @@ def test_list_deduplicates_overlapping_roots(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_install_from_dir_copies_and_cleans(monkeypatch, tmp_path):
+def test_install_from_dir_copies_and_cleans(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
     src = tmp_path / "src" / "opus-mt-cs-en"
     src.mkdir(parents=True)
     (src / "config.json").write_text('{"old": true}')
@@ -145,3 +149,19 @@ def test_install_from_dir_copies_and_cleans(monkeypatch, tmp_path):
     assert second == first
     assert (second / "config.json").read_text() == '{"new": true}'
 
+
+
+def test_list_installed_pairs_requires_config_json(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """A half-unzipped pair (no config.json) is not installed: the resolver
+    would refuse it, so the inventory must not advertise it either."""
+    store = tmp_path / "store"
+    _make_fake_model(store, "cs-en")  # complete
+    broken = store / "models" / "opus-mt-de-en"
+    broken.mkdir(parents=True)
+    (broken / "vocab.json").write_text("{}")  # no config.json
+
+    monkeypatch.setenv("GF_MODEL_DIR", str(store))
+    pairs = list_installed_pairs()
+    assert [p["pair"] for p in pairs] == ["cs-en"]

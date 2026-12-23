@@ -16,6 +16,7 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from glyphflip import __version__
@@ -34,7 +35,11 @@ err_console = Console(stderr=True)
 logger = logging.getLogger(__name__)
 
 #: interpreter flags a spawn-style helper child passes before "-c"
-_HELPER_INTERP_FLAGS = frozenset({"-B", "-O", "-S", "-E", "-I", "-u", "-q", "-X"})
+_HELPER_INTERP_FLAGS = frozenset(
+    {"-B", "-O", "-S", "-E", "-I", "-u", "-q", "-X", "-W"}
+)
+#: flags that consume the next argv token as their value ("-X utf8")
+_HELPER_VALUE_FLAGS = frozenset({"-X", "-W"})
 
 
 class Engine(str, Enum):
@@ -87,8 +92,15 @@ def _frozen_helper_guard() -> None:
     # "<code>"`. A bare "-c" further along argv (a mistyped file argument)
     # must still reach typer so the user gets a real error, not a silent
     # exit 0.
-    if any(arg not in _HELPER_INTERP_FLAGS for arg in sys.argv[1:i]):
-        return
+    prefix = sys.argv[1:i]
+    j = 0
+    while j < len(prefix):
+        flag = prefix[j]
+        if flag not in _HELPER_INTERP_FLAGS:
+            return
+        # a value-taking flag carries the next token as its argument
+        # ("-X utf8"); skip that token instead of rejecting it.
+        j += 2 if flag in _HELPER_VALUE_FLAGS else 1
     code = sys.argv[i + 1] if len(sys.argv) > i + 1 else ""
     exec(compile(code, "<frozen-helper>", "exec"))
     sys.exit(0)
@@ -103,7 +115,9 @@ def _build_ocr_engine(engine: Engine, *, no_upscale: bool = False) -> OcrBackend
     raise typer.BadParameter(f"unknown engine: {engine}")
 
 
-def _build_translators(api_key: str | None) -> tuple[Translator, ...]:
+def _build_translators(
+    api_key: str | None, *, tier: str | None = None
+) -> tuple[Translator, ...]:
     """Primary local translator, plus cloud fallback if configured.
 
     Both legs are optional: a missing one produces a warning, not a
@@ -124,7 +138,7 @@ def _build_translators(api_key: str | None) -> tuple[Translator, ...]:
     if api_key:
         from glyphflip.translate.cloud import CloudTranslator
 
-        translators.append(CloudTranslator(api_key))
+        translators.append(CloudTranslator(api_key, tier=tier))
 
     if not translators:
         err_console.print(
@@ -135,7 +149,10 @@ def _build_translators(api_key: str | None) -> tuple[Translator, ...]:
 
 
 def _fail(msg: str, code: int = 1) -> None:
-    err_console.print(f"[bold red]error:[/] {msg}")
+    # escape: msg can carry OCR/exception text containing square brackets
+    # soft_wrap: a long error stays one copy-pasteable line instead of
+    # being hard-wrapped at the terminal width (often < 80 in CI/pipes).
+    err_console.print(f"[bold red]error:[/] {escape(msg)}", soft_wrap=True)
     raise typer.Exit(code)
 
 
@@ -146,6 +163,32 @@ def _check_languages(target: str, source: str | None) -> None:
         _fail(f"unsupported target language: {target!r}", code=2)
     if source is not None and source not in TRANSLATION_LANGUAGES:
         _fail(f"unsupported source language: {source!r}", code=2)
+    if source is not None and source == target:
+        _fail(f"source and target language are the same: {target!r}", code=2)
+
+
+def _check_ocr_language(language: str, backend: OcrBackend) -> None:
+    """Reject an --ocr-lang the chosen backend has no model for.
+
+    Checked against the backend's own language set (a subset of
+    SUPPORTED_LANGUAGES: RapidOCR ships latin+cyrillic, not ja/ko/zh).
+    """
+    if language.lower() not in backend.languages:
+        supported = ", ".join(sorted(backend.languages))
+        _fail(
+            f"unsupported --ocr-lang {language!r} for the "
+            f"{backend.name} backend (supported: {supported})",
+            code=2,
+        )
+
+
+def _check_cloud_tier(tier: str | None) -> None:
+    if tier is None:
+        return
+    from glyphflip.translate.cloud import _DEEPL_HOSTS
+
+    if tier not in _DEEPL_HOSTS:
+        _fail(f"unknown --cloud-tier {tier!r}; use 'free' or 'pro'", code=2)
 
 
 def _parse_image(path: Path) -> Path:
@@ -196,13 +239,15 @@ def ocr(
         table.add_column("conf", justify="right")
         for i, b in enumerate(ordered, 1):
             table.add_row(
-                str(i), b.text,
+                str(i), escape(b.text),
                 "[" + ", ".join(f"{v:.0f}" for v in b.bbox) + "]",
                 "-" if b.confidence is None else f"{b.confidence:.2f}",
             )
         console.print(table)
     else:
-        console.print(result.raw_text)
+        # markup=False: OCR output is arbitrary text; rich would otherwise
+        # eat "[red]" style tags, drop "[b]" fragments, or crash on "[/x]".
+        console.print(result.raw_text, markup=False)
 
     conf = result.mean_confidence()
     if conf is not None:
@@ -254,7 +299,12 @@ def translate(
     ),
     api_key: str = typer.Option(
         None, "--api-key",
-        help="Cloud translation API key (falls back to GF_CLOUD_KEY env).",
+        help="Cloud translation API key (falls back to GF_CLOUD_KEY env; "
+             "prefer the env var — a flag value is visible in `ps`).",
+    ),
+    cloud_tier: str = typer.Option(
+        None, "--cloud-tier",
+        help="Cloud API plan: 'free' or 'pro' (default: inferred from the key).",
     ),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
 ) -> None:
@@ -271,13 +321,17 @@ def translate(
     target = to.lower()
     source = from_.lower() if from_ else None
     _check_languages(target, source)
+    _check_cloud_tier(cloud_tier)
 
-    translators = _build_translators(key)
+    ocr_backend = _build_ocr_engine(engine, no_upscale=no_upscale)
+    _check_ocr_language(ocr_lang, ocr_backend)
+
+    translators = _build_translators(key, tier=cloud_tier)
     if not translators:
         _fail("no translator available — see messages above", code=2)
 
     pipe = GlyphFlipPipeline(
-        ocr_backend=_build_ocr_engine(engine, no_upscale=no_upscale),
+        ocr_backend=ocr_backend,
         primary_translator=translators[0],
         fallback_translators=translators[1:],
     )
@@ -307,10 +361,10 @@ def translate(
         for i, (box, rendered) in enumerate(
             zip(result.ordered_boxes, trans, strict=False)
         ):
-            table.add_row(str(i + 1), box.text, rendered)
+            table.add_row(str(i + 1), escape(box.text), escape(rendered))
         console.print(table)
 
-    console.print(result.translated_text)
+    console.print(result.translated_text, markup=False)
 
 
 def main() -> None:

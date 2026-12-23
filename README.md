@@ -50,7 +50,7 @@ gf --version
 
 Environment:
 
-- `GF_CLOUD_KEY` — cloud translation API key (DeepL-compatible)
+- `GF_CLOUD_KEY` — cloud translation API key (DeepL-compatible). The DeepL API plan is inferred from the key: keys ending in `:fx` use `api-free.deepl.com`, all others use `api.deepl.com`; override with `--cloud-tier free|pro` if needed
 - `GF_MODEL_DIR` — directory containing a `models/` store of drop-in opus-mt weights (default: auto-detects `models/` next to the binary)
 - `HF_HUB_OFFLINE` — Hugging Face access flag; defaults to `1` (offline) so runs never wait on hub lookups. First-ever fetch of a new translation model needs `HF_HUB_OFFLINE=0` (or a drop-in bundle, below)
 

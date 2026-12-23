@@ -39,12 +39,12 @@ uv pip install -e ".[local,dev]"     # or "." for cloud-only
 ## Usage
 
 ```sh
-gf translate <image> --from cs --to en        # translate (source optional with cloud autodetect)
-gf translate <image> --to de                  # --from omitted: cloud leg autodetects
-gf translate <image> --from cs --to en -v     # source/translation table
-gf ocr <image>                                # OCR only
-gf ocr <image> --show-boxes                   # + bboxes & confidence scores
-gf models                                     # list installed drop-in model pairs
+gf translate <image> --from cs --to en    # translate (source optional with cloud autodetect)
+gf translate <image> --to de              # --from omitted: cloud leg autodetects
+gf translate <image> --from cs --to en -v # source/translation table
+gf ocr <image>                            # OCR only
+gf ocr <image> --show-boxes               # + bboxes & confidence scores
+gf models                                 # list installed drop-in model pairs
 gf --version
 ```
 
@@ -69,10 +69,10 @@ Fully offline operation: install the pairs you need, then any `gf translate` run
 
 ```sh
 uv pip install -e ".[local,dev]"
-pytest -q               # fast suite (no models, seconds)
-pytest -m slow -q       # + real model round-trips (downloads on first run)
-./scripts/build.sh              # build all three linux editions
-./scripts/build_mt_bundle.sh cs-en   # build a drop-in model bundle
+pytest -q                          # fast suite (no models, seconds)
+pytest -m slow -q                  # + real model round-trips (downloads on first run)
+./scripts/build.sh                 # build all three linux editions
+./scripts/build_mt_bundle.sh cs-en # build a drop-in model bundle
 ```
 
 Structure: `src/glyphflip/` with pluggable seams — `ocr/` (any OCR backend implementing the `OcrBackend` protocol; RapidOCR is the default), `translate/` (any `Translator`; opus-mt local + DeepL-compatible cloud), `pipeline.py` (routing: primary translator first, fallbacks in order). New OCR engines or translation providers are new files, not rewrites.

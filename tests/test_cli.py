@@ -125,7 +125,7 @@ def test_translate_min_confidence_reaches_ocr_options(
 def test_version_flag() -> None:
     res = runner.invoke(app, ["--version"])
     assert res.exit_code == 0
-    assert "0.1.0" in res.output
+    assert "0.1.1" in res.output
 
 
 def test_help_requires_no_models() -> None:

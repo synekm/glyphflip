@@ -40,6 +40,10 @@ _HELPER_INTERP_FLAGS = frozenset(
 )
 #: flags that consume the next argv token as their value ("-X utf8")
 _HELPER_VALUE_FLAGS = frozenset({"-X", "-W"})
+#: environment marker telling the frozen helper guard it is in a child
+#: relaunch. Set by the code that spawns the helper; without it the guard
+#: falls through to typer, so a stray `-c` is a usage error instead of exec.
+_HELPER_MARKER = "GLYPHFLIP_HELPER_LATCH"
 
 
 class Engine(str, Enum):
@@ -84,6 +88,14 @@ def _frozen_helper_guard() -> None:
     frozen interpreter, whose sys.path the bootloader has already set.
     Detect that pattern, exec the code, exit before typer ever sees it.
     Frozen-only: dev/pip installs never hit this path."""
+    # The exec branch below is a wide latch: any argv shape `gf -B -c
+    # "<code>"` in a frozen binary would run arbitrary Python. Only enter
+    # when a spawn-style helper is deliberately relaunching us — the child
+    # carries the marker in its environment (set by the spawning code).
+    # Without it, fall through to typer so a typo or a hostile argv gets a
+    # normal usage error, not code execution.
+    if os.environ.get(_HELPER_MARKER) != "1":
+        return
     try:
         i = sys.argv.index("-c")
     except ValueError:

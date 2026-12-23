@@ -129,7 +129,7 @@ class GlyphFlipPipeline:
                 last_error = e
                 refused = None
                 logger.warning(
-                    "translator %s failed: %s", translator.name, e, exc_info=True
+                    "translator %s failed: %s", translator.name, e
                 )
         assert last_error is not None  # capable is non-empty
         if refused is not None:

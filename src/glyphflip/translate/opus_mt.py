@@ -19,12 +19,14 @@ user's own drop-in bundle carries no such duty for us.
 from __future__ import annotations
 
 import logging
+import os
 
 from glyphflip.translate.base import (
     TranslationContentError,
     TranslationRequest,
     TranslationResult,
     Translator,
+    TranslatorError,
     UnsupportedPairError,
     validate_request,
 )
@@ -46,38 +48,61 @@ _MAX_BATCH_TOKENS = 512
 _CHARS_PER_TOKEN = 4
 
 
-#: language pairs with known-good direct opus-mt models (bidirectional,
-#: all via English as either source or target). Every tag must also live in
-#: TRANSLATION_LANGUAGES (translate/base.py) — validate_request rejects
-#: pairs whose tags it doesn't list, making such entries unreachable.
-_DIRECT_PAIRS: frozenset[tuple[str, str]] = frozenset(
-    [
-        ("en", "cs"), ("cs", "en"),
-        ("en", "de"), ("de", "en"),
-        ("en", "fr"), ("fr", "en"),
-        ("en", "es"), ("es", "en"),
-        ("en", "ru"), ("ru", "en"),
-        ("en", "uk"), ("uk", "en"),
-        ("en", "zh"), ("zh", "en"),
-        ("en", "ja"), ("ja", "en"),
-        ("en", "ko"), ("ko", "en"),
-        ("en", "pl"), ("pl", "en"),
-        ("en", "tr"), ("tr", "en"),
-        ("en", "hi"), ("hi", "en"),
-        ("en", "it"), ("it", "en"),
-        ("en", "nl"), ("nl", "en"),
-        ("en", "pt"), ("pt", "en"),
-        ("en", "sv"), ("sv", "en"),
-        ("en", "fi"), ("fi", "en"),
-    ]
-)
+#: known-good direct opus-mt repos, as (source, target) -> repo name.
+#: Some repos do NOT follow the opus-mt-<s>-<t> convention: the bare
+#: opus-mt-en-ja / en-ko / en-tr / en-pt / pt-en lookups 401/404 on the Hub.
+#: en->ja is opus-mt-en-jap, en->tr is opus-mt-en-trk, and the ko/pt
+#: directions only exist as tc-big models. en<->pl has no opus-mt model at
+#: all and is deliberately absent (the cloud leg serves it).
+#: Every tag must also live in TRANSLATION_LANGUAGES (translate/base.py) —
+#: validate_request rejects pairs whose tags it doesn't list, making such
+#: entries unreachable.
+_KNOWN_REPOS: dict[tuple[str, str], str] = {
+    ("en", "cs"): "opus-mt-en-cs",
+    ("cs", "en"): "opus-mt-cs-en",
+    ("en", "de"): "opus-mt-en-de",
+    ("de", "en"): "opus-mt-de-en",
+    ("en", "fr"): "opus-mt-en-fr",
+    ("fr", "en"): "opus-mt-fr-en",
+    ("en", "es"): "opus-mt-en-es",
+    ("es", "en"): "opus-mt-es-en",
+    ("en", "ru"): "opus-mt-en-ru",
+    ("ru", "en"): "opus-mt-ru-en",
+    ("en", "uk"): "opus-mt-en-uk",
+    ("uk", "en"): "opus-mt-uk-en",
+    ("en", "zh"): "opus-mt-en-zh",
+    ("zh", "en"): "opus-mt-zh-en",
+    ("en", "ja"): "opus-mt-en-jap",
+    ("ja", "en"): "opus-mt-ja-en",
+    ("en", "ko"): "opus-mt-tc-big-en-ko",
+    ("ko", "en"): "opus-mt-ko-en",
+    ("en", "tr"): "opus-mt-en-trk",
+    ("tr", "en"): "opus-mt-tr-en",
+    ("en", "hi"): "opus-mt-en-hi",
+    ("hi", "en"): "opus-mt-hi-en",
+    ("en", "it"): "opus-mt-en-it",
+    ("it", "en"): "opus-mt-it-en",
+    ("en", "nl"): "opus-mt-en-nl",
+    ("nl", "en"): "opus-mt-nl-en",
+    ("en", "pt"): "opus-mt-tc-big-en-pt",
+    ("en", "sv"): "opus-mt-en-sv",
+    ("sv", "en"): "opus-mt-sv-en",
+    ("en", "fi"): "opus-mt-en-fi",
+    ("fi", "en"): "opus-mt-fi-en",
+}
+
+#: pairs with a known-good direct opus-mt model. Derived from _KNOWN_REPOS
+#: so the two can never drift; every tag is pinned to TRANSLATION_LANGUAGES
+#: by tests/test_cli_editions.py.
+_DIRECT_PAIRS: frozenset[tuple[str, str]] = frozenset(_KNOWN_REPOS)
 
 
 def repo_for_pair(source: str, target: str) -> str | None:
     """Map a language pair to its HuggingFace repo, or None if unknown."""
-    if (source, target) in _DIRECT_PAIRS:
-        return f"Helsinki-NLP/opus-mt-{source}-{target}"
-    return None
+    repo = _KNOWN_REPOS.get((source, target))
+    if repo is None:
+        return None
+    return f"Helsinki-NLP/{repo}"
 
 
 class OpusMtTranslator(Translator):
@@ -113,8 +138,28 @@ class OpusMtTranslator(Translator):
 
             local = resolve_model_path(source, target)
             logger.info("loading %s (first use)...", local or repo)
-            tokenizer = MarianTokenizer.from_pretrained(local or repo)
-            model = MarianMTModel.from_pretrained(local or repo)
+            try:
+                tokenizer = MarianTokenizer.from_pretrained(local or repo)
+                model = MarianMTModel.from_pretrained(local or repo)
+            except Exception as e:
+                # A missing/garbled model is a runtime leg failure, not a
+                # claim the pair is unsupported: wrap it as a
+                # TranslatorError so the pipeline can fall back to the
+                # next capable translator (e.g. the cloud leg).
+                # Offline (the CLI default) + uncached model surfaces as a
+                # confusing transformers TypeError (NoneType path); say what
+                # the user can actually do about it instead.
+                hint = ""
+                if os.environ.get("HF_HUB_OFFLINE", "").lower() not in ("", "0", "false"):
+                    hint = (
+                        " — model not cached and HF_HUB_OFFLINE is set; run "
+                        "with HF_HUB_OFFLINE=0 once to download it, or install "
+                        "a drop-in bundle (gf models lists them)"
+                    )
+                raise TranslatorError(
+                    f"could not load opus-mt model for {source}->{target} "
+                    f"({local or repo}): {e}{hint}"
+                ) from e
             model.to(self._device)
             model.eval()
             self._models[repo] = (tokenizer, model)
@@ -128,17 +173,25 @@ class OpusMtTranslator(Translator):
         tokenizer, model = self._load(req.source_language, req.target_language)
 
         translations: list[str] = []
-        for batch in _batches(req.segments):
-            encoded = tokenizer(
-                batch,
-                return_tensors="pt",
-                padding=True,
-                truncation=True,
-                max_length=_MAX_BATCH_TOKENS,
-            ).to(model.device)
-            generated = model.generate(**encoded)
-            decoded = tokenizer.batch_decode(generated, skip_special_tokens=True)
-            translations.extend(decoded)
+        try:
+            for batch in _batches(req.segments):
+                encoded = tokenizer(
+                    batch,
+                    return_tensors="pt",
+                    padding=True,
+                    truncation=True,
+                    max_length=_MAX_BATCH_TOKENS,
+                ).to(model.device)
+                generated = model.generate(**encoded)
+                decoded = tokenizer.batch_decode(
+                    generated, skip_special_tokens=True
+                )
+                translations.extend(decoded)
+        except Exception as e:
+            # Inference failures (OOM, malformed tensors) are runtime leg
+            # failures: wrap as TranslatorError so the pipeline falls back
+            # to the next capable translator instead of aborting the chain.
+            raise TranslatorError(f"opus-mt inference failed: {e}") from e
 
         if len(translations) != len(req.segments):
             raise TranslationContentError(

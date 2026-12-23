@@ -72,6 +72,9 @@ class RapidocrBackend(OcrBackend):
     def __init__(self, *, upscale_min_side: int | None = 800) -> None:
         self._engine: _RapidOCR | None = None
         self._upscale_min_side = upscale_min_side  # None disables
+        # per-recognize hint snapshot: the engine is built once, so hints
+        # are applied at construction time; the last recognize() wins.
+        self._engine_hints: dict[str, str | int | float] = {}
 
     def _get_engine(self) -> _RapidOCR:
         if self._engine is None:
@@ -81,7 +84,13 @@ class RapidocrBackend(OcrBackend):
                 # before we see the scores — it would silently override any
                 # --min-confidence below 0.5. Disable the internal filter;
                 # glyphflip does the filtering itself below.
-                self._engine = _RapidOCR(params={"Global.text_score": 0.0})
+                params: dict[str, Any] = {"Global.text_score": 0.0}
+                # engine_hints is a dotted-key passthrough to rapidocr's
+                # `params` dict (e.g. {"Det.thresh": 0.3}); anything the
+                # engine doesn't know it rejects loudly, which is the
+                # contract for a per-backend knob.
+                params.update(self._engine_hints)
+                self._engine = _RapidOCR(params=params)
             else:  # pragma: no cover - legacy 1.x package
                 self._engine = _RapidOCR()
             # rapidocr forces its "RapidOCR" logger to INFO with its own
@@ -109,6 +118,7 @@ class RapidocrBackend(OcrBackend):
         # through untouched. Our loader hands out RGB (PIL convention), so
         # swap here or the engine sees red and blue exchanged.
         bgr = np.ascontiguousarray(arr[..., ::-1])
+        self._engine_hints = dict(opts.engine_hints)
         engine = self._get_engine()
 
         out = engine(bgr)

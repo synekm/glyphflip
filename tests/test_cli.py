@@ -5,6 +5,7 @@ Verifies argument plumbing, error exits, and output formatting only.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -148,9 +149,10 @@ def test_frozen_guard_execs_helper_cluster(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     """`gf -B -c "<code>"` = helper child relaunch: exec the code, exit 0."""
-    from glyphflip.cli import _frozen_helper_guard
+    from glyphflip.cli import _HELPER_MARKER, _frozen_helper_guard
 
     sentinel = tmp_path / "helper-ran"
+    monkeypatch.setenv(_HELPER_MARKER, "1")
     monkeypatch.setattr(
         sys, "argv", ["gf", "-B", "-c", f"open({str(sentinel)!r}, 'w')"]
     )
@@ -158,6 +160,22 @@ def test_frozen_guard_execs_helper_cluster(
         _frozen_helper_guard()
     assert exc.value.code == 0
     assert sentinel.exists(), "helper code must be exec'd"
+
+
+def test_frozen_guard_without_marker_does_not_exec(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """A `-c` cluster in a frozen binary is only honored when the caller set
+    the helper marker; otherwise it falls through to typer (no code exec)."""
+    from glyphflip.cli import _HELPER_MARKER, _frozen_helper_guard
+
+    sentinel = tmp_path / "must-not-exist"
+    monkeypatch.delenv(_HELPER_MARKER, raising=False)
+    monkeypatch.setattr(
+        sys, "argv", ["gf", "-B", "-c", f"open({str(sentinel)!r}, 'w')"]
+    )
+    _frozen_helper_guard()  # returns; no SystemExit, no exec
+    assert not sentinel.exists(), "guard must not exec without the marker"
 
 
 def test_frozen_guard_ignores_bare_dash_c(monkeypatch: MonkeyPatch) -> None:
@@ -291,9 +309,10 @@ def test_same_source_and_target_rejected_clearly(
 def test_frozen_guard_accepts_x_with_value(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
-    from glyphflip.cli import _frozen_helper_guard
+    from glyphflip.cli import _HELPER_MARKER, _frozen_helper_guard
 
     sentinel = tmp_path / "ran"
+    monkeypatch.setenv(_HELPER_MARKER, "1")
     monkeypatch.setattr(
         sys, "argv",
         ["gf", "-X", "utf8", "-c", f"open({str(sentinel)!r}, 'w')"],
@@ -307,9 +326,10 @@ def test_frozen_guard_accepts_x_with_value(
 def test_frozen_guard_accepts_w_with_value(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
-    from glyphflip.cli import _frozen_helper_guard
+    from glyphflip.cli import _HELPER_MARKER, _frozen_helper_guard
 
     sentinel = tmp_path / "ran2"
+    monkeypatch.setenv(_HELPER_MARKER, "1")
     monkeypatch.setattr(
         sys, "argv",
         ["gf", "-W", "ignore", "-c", f"open({str(sentinel)!r}, 'w')"],
@@ -321,8 +341,9 @@ def test_frozen_guard_accepts_w_with_value(
 
 
 def test_frozen_guard_rejects_unknown_leading_flag(monkeypatch: MonkeyPatch) -> None:
-    from glyphflip.cli import _frozen_helper_guard
+    from glyphflip.cli import _HELPER_MARKER, _frozen_helper_guard
 
+    monkeypatch.setenv(_HELPER_MARKER, "1")
     monkeypatch.setattr(sys, "argv", ["gf", "--weird", "-c", "print(1)"])
     _frozen_helper_guard()
 
@@ -331,6 +352,19 @@ def test_frozen_guard_rejects_unknown_leading_flag(monkeypatch: MonkeyPatch) -> 
 # cloud tier plumbing
 # ---------------------------------------------------------------------------
 
+
+def test_hf_hub_offline_defaults_to_1(monkeypatch: MonkeyPatch) -> None:
+    """_configure_logging must default HF_HUB_OFFLINE=1 (trust the local
+    cache; no hub lookups on every run), while an explicit export wins."""
+    from glyphflip.cli import _configure_logging
+
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    _configure_logging(verbose=False)
+    assert os.environ["HF_HUB_OFFLINE"] == "1"
+
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
+    _configure_logging(verbose=False)
+    assert os.environ["HF_HUB_OFFLINE"] == "0"
 
 def test_cloud_tier_flag_reaches_translator(monkeypatch: MonkeyPatch) -> None:
     from glyphflip.cli import _build_translators

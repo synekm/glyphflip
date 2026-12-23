@@ -37,6 +37,11 @@ from glyphflip.translate.opus_mt import (
         ("en", "de", "Helsinki-NLP/opus-mt-en-de"),
         ("ru", "en", "Helsinki-NLP/opus-mt-ru-en"),
         ("ja", "en", "Helsinki-NLP/opus-mt-ja-en"),
+        # repos that do NOT follow the opus-mt-<s>-<t> convention
+        ("en", "ja", "Helsinki-NLP/opus-mt-en-jap"),
+        ("en", "tr", "Helsinki-NLP/opus-mt-en-trk"),
+        ("en", "ko", "Helsinki-NLP/opus-mt-tc-big-en-ko"),
+        ("en", "pt", "Helsinki-NLP/opus-mt-tc-big-en-pt"),
     ],
 )
 def test_repo_for_known_pairs(source: str, target: str, repo: str) -> None:
@@ -45,6 +50,40 @@ def test_repo_for_known_pairs(source: str, target: str, repo: str) -> None:
 
 def test_repo_for_unknown_pair_is_none() -> None:
     assert repo_for_pair("cs", "de") is None
+    # en<->pl has no opus-mt model; the cloud leg serves it
+    assert repo_for_pair("en", "pl") is None
+    assert repo_for_pair("pl", "en") is None
+    # pt->en does not exist as an opus-mt model either
+    assert repo_for_pair("pt", "en") is None
+
+
+def test_broken_model_load_is_a_runtime_failure_not_a_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing/garbled model is a runtime leg failure (TranslatorError),
+    not an UnsupportedPairError — so the pipeline falls back instead of
+    surfacing a wrong 'cannot translate' message."""
+    from glyphflip.translate import opus_mt
+    from glyphflip.translate.base import TranslatorError
+
+    class FakeTok:
+        pass
+
+    class Boom:
+        @staticmethod
+        def from_pretrained(*a: object, **k: object) -> object:
+            raise OSError("no model here")
+
+    monkeypatch.setattr(opus_mt, "_TORCH_AVAILABLE", True)
+    monkeypatch.setattr(opus_mt, "MarianTokenizer", Boom)
+    monkeypatch.setattr(opus_mt, "MarianMTModel", Boom)
+    monkeypatch.setattr(
+        "glyphflip.translate.model_store.resolve_model_path",
+        lambda s, t: None,
+    )
+    t = OpusMtTranslator()
+    with pytest.raises(TranslatorError, match="could not load opus-mt model"):
+        t.translate(TranslationRequest(("ahoj",), "cs", "en"))
 
 
 def test_translator_supports_matrix() -> None:

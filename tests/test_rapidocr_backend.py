@@ -105,6 +105,36 @@ def test_engine_gets_text_score_zero_so_filter_is_ours() -> None:
     assert seen.get("params", {}).get("Global.text_score") == 0.0
 
 
+def test_engine_hints_reach_rapidocr_params(monkeypatch: MonkeyPatch) -> None:
+    """OcrOptions.engine_hints is a dotted-key passthrough to rapidocr's
+    `params` dict; it must land next to our mandatory text_score override."""
+    backend = rb.RapidocrBackend()
+    seen: dict[str, Any] = {}
+
+    class FakeRapidOCR:
+        def __init__(self, **kwargs: Any) -> None:
+            seen.update(kwargs)
+
+        def __call__(self, arr: Any) -> Any:
+            return _output_with([("hello", 0.9)])
+
+    monkeypatch.setattr(rb, "_RapidOCR", FakeRapidOCR)
+    monkeypatch.setattr(rb, "load_image", lambda p: np.zeros((10, 10, 3), dtype=np.uint8))
+    monkeypatch.setattr(rb, "maybe_upscale", lambda a, n: a)
+    if not rb._RAPIDOCR_V3:
+        pytest.skip("legacy rapidocr 1.x ignores params")
+
+    backend._engine = None
+    backend.recognize(
+        b"x",
+        OcrOptions(engine_hints={"Det.thresh": 0.3, "Rec.model_type": "SERVER"}),
+    )
+    params = seen.get("params", {})
+    assert params["Det.thresh"] == 0.3
+    assert params["Rec.model_type"] == "SERVER"
+    assert params["Global.text_score"] == 0.0
+
+
 def test_engine_receives_bgr_not_rgb(monkeypatch: MonkeyPatch) -> None:
     """load_image yields RGB; rapidocr's ndarray path assumes BGR."""
     captured: dict[str, Any] = {}

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "glyphflip"
-version = "0.1.1"
+version = "0.1.2"
 description = "Feed it an image, get back the translated text. OCR + hybrid translation CLI."
 readme = "README.md"
 requires-python = ">=3.10"

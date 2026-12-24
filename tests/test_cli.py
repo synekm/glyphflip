@@ -162,20 +162,24 @@ def test_frozen_guard_execs_helper_cluster(
     assert sentinel.exists(), "helper code must be exec'd"
 
 
-def test_frozen_guard_without_marker_does_not_exec(
+def test_frozen_guard_honors_spawn_relaunch_without_marker(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A `-c` cluster in a frozen binary is only honored when the caller set
-    the helper marker; otherwise it falls through to typer (no code exec)."""
+    """A `-B -c` cluster without the marker is the real spawn relaunch
+    (multiprocessing copies the parent's env, and the parent is not a
+    helper), so it must exec the helper code instead of letting typer print
+    `No such option: -B` mid-translation."""
     from glyphflip.cli import _HELPER_MARKER, _frozen_helper_guard
 
-    sentinel = tmp_path / "must-not-exist"
+    sentinel = tmp_path / "spawn-ran"
     monkeypatch.delenv(_HELPER_MARKER, raising=False)
     monkeypatch.setattr(
         sys, "argv", ["gf", "-B", "-c", f"open({str(sentinel)!r}, 'w')"]
     )
-    _frozen_helper_guard()  # returns; no SystemExit, no exec
-    assert not sentinel.exists(), "guard must not exec without the marker"
+    with pytest.raises(SystemExit) as exc:
+        _frozen_helper_guard()
+    assert exc.value.code == 0
+    assert sentinel.exists(), "spawn relaunch must exec the helper code"
 
 
 def test_frozen_guard_ignores_bare_dash_c(monkeypatch: MonkeyPatch) -> None:
@@ -346,6 +350,17 @@ def test_frozen_guard_rejects_unknown_leading_flag(monkeypatch: MonkeyPatch) -> 
     monkeypatch.setenv(_HELPER_MARKER, "1")
     monkeypatch.setattr(sys, "argv", ["gf", "--weird", "-c", "print(1)"])
     _frozen_helper_guard()
+
+
+def test_frozen_guard_rejects_spawn_shape_without_c_code(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    """A bare `gf -B` (no `-c` code arg) is a typo, not a helper relaunch."""
+    from glyphflip.cli import _HELPER_MARKER, _frozen_helper_guard
+
+    monkeypatch.delenv(_HELPER_MARKER, raising=False)
+    monkeypatch.setattr(sys, "argv", ["gf", "-B"])
+    _frozen_helper_guard()  # returns; typer reports the usage error
 
 
 # ---------------------------------------------------------------------------

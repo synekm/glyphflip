@@ -44,6 +44,9 @@ _HELPER_VALUE_FLAGS = frozenset({"-X", "-W"})
 #: relaunch. Set by the code that spawns the helper; without it the guard
 #: falls through to typer, so a stray `-c` is a usage error instead of exec.
 _HELPER_MARKER = "GLYPHFLIP_HELPER_LATCH"
+#: argv[0] of the helper exec branch, so exec'd helper code sees a sane
+#: argv ([argv0, *script_args]) instead of the raw flag cluster.
+_HELPER_ARGV0 = "gf-helper"
 
 
 class Engine(str, Enum):
@@ -88,34 +91,52 @@ def _frozen_helper_guard() -> None:
     frozen interpreter, whose sys.path the bootloader has already set.
     Detect that pattern, exec the code, exit before typer ever sees it.
     Frozen-only: dev/pip installs never hit this path."""
-    # The exec branch below is a wide latch: any argv shape `gf -B -c
-    # "<code>"` in a frozen binary would run arbitrary Python. Only enter
-    # when a spawn-style helper is deliberately relaunching us — the child
-    # carries the marker in its environment (set by the spawning code).
-    # Without it, fall through to typer so a typo or a hostile argv gets a
-    # normal usage error, not code execution.
-    if os.environ.get(_HELPER_MARKER) != "1":
+    # Multiprocessing's resource tracker / spawn workers relaunch the frozen
+    # binary as `<exe> -B -c "<code>"` while inheriting the *parent's*
+    # environment, so the marker is absent on that relaunch and the guard
+    # used to fall through to typer — `No such option: -B` on stderr
+    # mid-translation. Recognize it by argv shape instead: a leading
+    # interpreter-flag cluster followed by `-c` is the relaunch; a bare
+    # `gf -c` typo or a hostile argv is not and still reaches typer.
+    # (Wide latch: any argv shape `gf -B -c "<code>"` in a frozen binary
+    # would run arbitrary Python — the cluster shape is the gate that
+    # keeps a typo or hostile argv from executing code.)
+    if not _is_helper_argv(sys.argv):
         return
-    try:
-        i = sys.argv.index("-c")
-    except ValueError:
-        return
-    # only ever enter for a leading interpreter-flag cluster: `gf -B -c
-    # "<code>"`. A bare "-c" further along argv (a mistyped file argument)
-    # must still reach typer so the user gets a real error, not a silent
-    # exit 0.
-    prefix = sys.argv[1:i]
+    os.environ[_HELPER_MARKER] = "1"
+    i = sys.argv.index("-c")
+    code = sys.argv[i + 1] if len(sys.argv) > i + 1 else ""
+    # Normalize argv for the exec'd code: drop the leading flag cluster and
+    # `-c`, leaving [argv0, *script_args] like a real `python -c` child.
+    sys.argv = [_HELPER_ARGV0, *sys.argv[i + 2:]]
+    exec(compile(code, "<frozen-helper>", "exec"))
+    sys.exit(0)
+
+
+def _is_helper_argv(argv: list[str]) -> bool:
+    """Is argv a spawn-style helper relaunch: a leading interpreter-flag
+    cluster followed by `-c`?
+
+    `gf -B -c "<code>"`, `gf -X utf8 -c "<code>"`, ... — the shape
+    multiprocessing's spawnees use (the frozen interpreter sets
+    dont_write_bytecode, so `-B` leads). A bare `gf -c` or any non-flag
+    token before `-c` (a mistyped file argument) is not a relaunch.
+    """
+    if "-c" not in argv[1:]:
+        return False
+    i = argv.index("-c")
+    prefix = argv[1:i]
+    if not prefix:
+        return False
     j = 0
     while j < len(prefix):
         flag = prefix[j]
         if flag not in _HELPER_INTERP_FLAGS:
-            return
+            return False
         # a value-taking flag carries the next token as its argument
         # ("-X utf8"); skip that token instead of rejecting it.
         j += 2 if flag in _HELPER_VALUE_FLAGS else 1
-    code = sys.argv[i + 1] if len(sys.argv) > i + 1 else ""
-    exec(compile(code, "<frozen-helper>", "exec"))
-    sys.exit(0)
+    return True
 
 
 def _build_ocr_engine(engine: Engine, *, no_upscale: bool = False) -> OcrBackend:
